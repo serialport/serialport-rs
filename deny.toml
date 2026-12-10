@@ -46,7 +46,6 @@ yanked = "deny"
 # A list of advisory IDs to ignore. Note that ignored advisories will still
 # output a note when they are encountered.
 ignore = [
-    "RUSTSEC-2021-0145", # caused by unmaintained atty
     "RUSTSEC-2024-0370", # caused by unmaintained proc-macro-error used by some examples
     "RUSTSEC-2024-0375", # caused by umnaintained atty (again, with migration hint)
 ]
