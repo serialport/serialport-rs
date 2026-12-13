@@ -327,9 +327,8 @@ impl TTYPort {
             nix::sys::stat::Mode::empty(),
         )?);
 
-        let next_pty_fd = next_pty_fd.into_raw_fd();
         #[cfg(target_os = "illumos")]
-        push_ldterm_streams_module(next_pty_fd)?;
+        push_ldterm_streams_module(next_pty_fd.as_raw_fd())?;
         #[cfg(target_os = "illumos")]
         push_ldterm_streams_module(fd.0)?;
 
@@ -359,7 +358,7 @@ impl TTYPort {
         // `tcgetattr()` doesn't work on Mac, Solaris, and maybe other
         // BSDs when used on the master port.
         let master_tty = TTYPort {
-            fd: next_pty_fd,
+            fd: next_pty_fd.into_raw_fd(),
             timeout: Duration::from_millis(100),
             exclusive: true,
             port_name: None,
