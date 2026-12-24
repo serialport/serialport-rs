@@ -433,22 +433,8 @@ impl PortDevice {
     // Retrieves a device property and returns it, if it exists. Returns None if the property
     // doesn't exist.
     fn property(&mut self, property_id: u32) -> Option<String> {
-        let mut value_type = 0;
-        let mut property_buf = [0u16; MAX_PATH as usize];
-
-        let res = unsafe {
-            SetupDiGetDeviceRegistryPropertyW(
-                self.hdi,
-                &self.devinfo_data,
-                property_id,
-                &mut value_type,
-                property_buf.as_mut_ptr() as *mut u8,
-                property_buf.len() as u32,
-                ptr::null_mut(),
-            )
-        };
-
-        if res == FALSE || value_type != REG_SZ {
+        let (value_type, property_buf) = self.raw_property(property_id)?;
+        if value_type != REG_SZ {
             return None;
         }
 
@@ -461,39 +447,57 @@ impl PortDevice {
             .map(str::to_string)
     }
 
-    // Retrieves a device property and returns it, if it exists. Returns None if the property
+    // Retrieves a device property which is a list of strings. Returns an empty list if the property
     // doesn't exist.
     #[cfg(feature = "usbportinfo-location")]
     fn property_list(&mut self, property_id: u32) -> Vec<String> {
         use windows_sys::Win32::System::Registry::REG_MULTI_SZ;
-        let mut value_type = 0;
-        let mut property_buf = [0u16; MAX_PATH as usize];
 
-        let res = unsafe {
+        match self.raw_property(property_id) {
+            Some((REG_MULTI_SZ, property_buf)) => property_buf
+                .split(|c| *c == 0)
+                // An empty string indicates the end of the list
+                .take_while(|chunk| !chunk.is_empty())
+                .map(from_utf16_lossy_trimmed)
+                .collect(),
+            _ => vec![],
+        }
+    }
+
+    // Retrieves the registry data type and the data of a device property, whatever its length.
+    fn raw_property(&mut self, property_id: u32) -> Option<(u32, Vec<u16>)> {
+        let mut value_type = 0;
+        let property_buf = read_sized(|buffer, size, required_size| unsafe {
             SetupDiGetDeviceRegistryPropertyW(
                 self.hdi,
                 &self.devinfo_data,
                 property_id,
                 &mut value_type,
-                property_buf.as_mut_ptr() as *mut u8,
-                property_buf.len() as u32,
-                ptr::null_mut(),
-            )
-        };
+                buffer,
+                size,
+                required_size,
+            ) != FALSE
+        })?;
+        Some((value_type, property_buf))
+    }
+}
 
-        if res == FALSE || value_type != REG_MULTI_SZ {
-            return vec![];
-        }
+/// Reads UTF-16 data of unknown length with a function that takes a buffer, the size of the buffer
+/// in bytes, and a place for the size in bytes which the data requires. The function returns whether
+/// the data did fit.
+fn read_sized(mut read: impl FnMut(*mut u8, u32, *mut u32) -> bool) -> Option<Vec<u16>> {
+    let mut required_size = 0;
+    read(ptr::null_mut(), 0, &mut required_size);
+    if required_size == 0 {
+        return None;
+    }
 
-        let mut out = vec![];
-        for chunk in property_buf.split(|c| *c == 0) {
-            // A NULL value indicates the end of the list
-            if chunk.is_empty() {
-                break;
-            }
-            out.push(from_utf16_lossy_trimmed(chunk));
-        }
-        out
+    let mut buffer = vec![0u16; (required_size as usize + 1) / 2];
+    let size = (buffer.len() * 2) as u32;
+    if read(buffer.as_mut_ptr() as *mut u8, size, &mut required_size) {
+        Some(buffer)
+    } else {
+        None
     }
 }
 
@@ -659,6 +663,34 @@ mod tests {
         let and_back = from_utf16_lossy_trimmed(&wtest_str_trailing);
 
         assert_eq!(test_str, and_back);
+    }
+
+    #[test]
+    fn read_sized_reads_data_of_any_length() {
+        for len in [1, 130, 131, 260, 261, 1000] {
+            let data: Vec<u16> = (1..=len).collect();
+            let read = read_sized(|buffer, size, required_size| {
+                let data_size = data.len() * 2;
+                unsafe { *required_size = data_size as u32 };
+                if (size as usize) < data_size {
+                    return false;
+                }
+                unsafe { ptr::copy_nonoverlapping(data.as_ptr() as *const u8, buffer, data_size) };
+                true
+            });
+            assert_eq!(read.as_ref(), Some(&data));
+        }
+    }
+
+    #[test]
+    fn read_sized_without_data() {
+        assert_eq!(read_sized(|_, _, _| false), None);
+        // The data went away or grew between the two calls.
+        let grows = read_sized(|_, size, required_size| {
+            unsafe { *required_size = size + 2 };
+            false
+        });
+        assert_eq!(grows, None);
     }
 
     // Check that passing some random data to HwidMatches::new() does not cause a panic.
