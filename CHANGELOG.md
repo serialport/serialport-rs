@@ -13,6 +13,9 @@ project adheres to [Semantic Versioning](https://semver.org/).
 
 * Accept dots in serial number parsing on Windows.
   [#381](https://github.com/serialport/serialport-rs/pull/381)
+* Fix USB port location and other properties missing on Windows if they were
+  longer than 130 characters.
+  [#386](https://github.com/serialport/serialport-rs/pull/386)
 
 ### Removed
 
