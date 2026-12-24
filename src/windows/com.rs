@@ -1,4 +1,4 @@
-use std::mem::MaybeUninit;
+use std::mem::{ManuallyDrop, MaybeUninit};
 use std::os::windows::prelude::*;
 use std::time::Duration;
 use std::{io, ptr};
@@ -200,9 +200,12 @@ impl FromRawHandle for COMPort {
 
 impl IntoRawHandle for COMPort {
     fn into_raw_handle(self) -> RawHandle {
-        let Self { handle, .. } = self;
+        // Dropping `self` would close the handle which gets passed to the caller.
+        let mut port = ManuallyDrop::new(self);
+        // Free the only field owning memory.
+        port.port_name = None;
 
-        handle as RawHandle
+        port.handle as RawHandle
     }
 }
 
@@ -469,6 +472,7 @@ impl SerialPort for COMPort {
 mod tests {
     use super::*;
     use crate::tests::timeout::MONOTONIC_DURATIONS;
+    use std::fs::File;
 
     #[test]
     fn timeout_constant_is_monotonic() {
@@ -487,5 +491,15 @@ mod tests {
     #[test]
     fn timeout_constant_zero_is_zero() {
         assert_eq!(0, COMPort::timeout_constant(Duration::ZERO));
+    }
+
+    #[test]
+    fn into_raw_handle_keeps_handle_open() {
+        // The conversions don't depend on the handle belonging to a serial port.
+        let file = File::open("Cargo.toml").unwrap();
+        let port = unsafe { COMPort::from_raw_handle(file.into_raw_handle()) };
+
+        let file = unsafe { File::from_raw_handle(port.into_raw_handle()) };
+        file.metadata().unwrap();
     }
 }
