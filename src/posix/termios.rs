@@ -1,4 +1,6 @@
 // A set of helper functions for working with the `termios` and `termios2` structs
+#![warn(clippy::undocumented_unsafe_blocks)]
+
 use cfg_if::cfg_if;
 
 use crate::{DataBits, FlowControl, Parity, Result, StopBits};
@@ -46,8 +48,13 @@ pub(crate) fn get_termios(fd: RawFd) -> Result<Termios> {
     use std::mem::MaybeUninit;
 
     let mut termios = MaybeUninit::uninit();
+    // SAFETY: `termios.as_mut_ptr()` points to writable memory that is sized and aligned for a
+    // `libc::termios`, which is all `tcgetattr` writes to. An invalid `fd` makes the call fail
+    // with an error instead of touching memory.
     let res = unsafe { libc::tcgetattr(fd, termios.as_mut_ptr()) };
     nix::errno::Errno::result(res)?;
+    // SAFETY: We only get here if `tcgetattr` succeeded (the error case returned above), and on
+    // success it fills in the whole struct.
     let mut termios = unsafe { termios.assume_init() };
     termios.c_ispeed = self::libc::B9600;
     termios.c_ospeed = self::libc::B9600;
@@ -69,9 +76,14 @@ pub(crate) fn get_termios(fd: RawFd) -> Result<Termios> {
     use std::mem::MaybeUninit;
 
     let mut termios = MaybeUninit::uninit();
+    // SAFETY: `termios.as_mut_ptr()` points to writable memory that is sized and aligned for a
+    // `libc::termios`, which is all `tcgetattr` writes to. An invalid `fd` makes the call fail
+    // with an error instead of touching memory.
     let res = unsafe { libc::tcgetattr(fd, termios.as_mut_ptr()) };
     nix::errno::Errno::result(res)?;
-    unsafe { Ok(termios.assume_init()) }
+    // SAFETY: We only get here if `tcgetattr` succeeded (the error case returned above), and on
+    // success it fills in the whole struct.
+    Ok(unsafe { termios.assume_init() })
 }
 
 #[cfg(any(
@@ -87,6 +99,9 @@ pub(crate) fn get_termios(fd: RawFd) -> Result<Termios> {
 
 #[cfg(any(target_os = "ios", target_os = "macos",))]
 pub(crate) fn set_termios(fd: RawFd, termios: &libc::termios, baud_rate: u32) -> Result<()> {
+    // SAFETY: `termios` is a reference, so it points to a valid, initialized `libc::termios`
+    // that `tcsetattr` only reads. An invalid `fd` makes the call fail with an error instead of
+    // touching memory.
     let res = unsafe { libc::tcsetattr(fd, libc::TCSANOW, termios) };
     nix::errno::Errno::result(res)?;
 
@@ -111,6 +126,9 @@ pub(crate) fn set_termios(fd: RawFd, termios: &libc::termios, baud_rate: u32) ->
     )
 ))]
 pub(crate) fn set_termios(fd: RawFd, termios: &libc::termios) -> Result<()> {
+    // SAFETY: `termios` is a reference, so it points to a valid, initialized `libc::termios`
+    // that `tcsetattr` only reads. An invalid `fd` makes the call fail with an error instead of
+    // touching memory.
     let res = unsafe { libc::tcsetattr(fd, libc::TCSANOW, termios) };
     nix::errno::Errno::result(res)?;
     Ok(())
@@ -207,6 +225,9 @@ pub(crate) fn set_baud_rate(termios: &mut Termios, baud_rate: u32) -> Result<()>
     target_os = "openbsd",
 ))]
 pub(crate) fn set_baud_rate(termios: &mut Termios, baud_rate: u32) -> Result<()> {
+    // SAFETY: `termios` is a mutable reference, so it points to a valid, initialized and
+    // writable `libc::termios`, which is all `cfsetspeed` reads and writes. An unsupported
+    // `baud_rate` makes the call fail with an error.
     let res = unsafe { libc::cfsetspeed(termios, baud_rate) };
     nix::errno::Errno::result(res)?;
     Ok(())
@@ -269,6 +290,9 @@ pub(crate) fn set_baud_rate(termios: &mut Termios, baud_rate: u32) -> Result<()>
         4_000_000 => B4000000,
         _ => return Err(Error::new(ErrorKind::InvalidInput, "Unsupported baud rate")),
     };
+    // SAFETY: `termios` is a mutable reference, so it points to a valid, initialized and
+    // writable `libc::termios`, which is all `cfsetspeed` reads and writes. `baud_rate` is one
+    // of the `B*` speed constants matched above.
     let res = unsafe { libc::cfsetspeed(termios, baud_rate) };
     nix::errno::Errno::result(res)?;
     Ok(())
